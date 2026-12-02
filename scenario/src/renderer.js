@@ -9,6 +9,7 @@ const $ = selector => document.querySelector(selector);
 const escapeHtml = text => String(text).replace(/[&<>'"]/g, char => ({ '&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;' }[char]));
 
 function formatTime(seconds) { const s = Math.max(0, Math.round(seconds)); return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map((part, i) => i === 0 ? String(part).padStart(2, '0') : String(part).padStart(2, '0')).join(':'); }
+function timelineLabelWidth(chart) { return Math.min(180, chart.clientWidth * .3); }
 function renderChart() {
   const chart = $('#chart');
   const summary = buildSummary(state.tasks, state.profile);
@@ -19,19 +20,23 @@ function renderChart() {
   if (!summary) { chart.innerHTML = '<p class="empty-chart">No timeline available. Check the scenario and model errors below.</p>'; return; }
   const range = Math.max(state.profile.totalTaskTime / 1000, 1);
   const laneCount = Math.max(1, ...summary.instances.map(item => item.lane + 1));
+  const modelLabels = [];
   const lanes = Array.from({ length: laneCount }, (_, lane) => {
     const items = summary.instances.filter(item => item.lane === lane);
+    const modelName = items[0].model.replace(/\.goms$/i, '');
+    modelLabels.push(`<div class="timeline-model-label" title="${escapeHtml(modelName)}">${escapeHtml(modelName)}</div>`);
     const bars = items.map((item, index) => {
       const left = item.start / range * 100;
       const width = item.duration / range * 100;
       const labelWidth = Math.max(width, Math.min(18, ((items[index + 1]?.start ?? range) - item.start) / range * 100));
-      const label = item.id;
-      const title = `${label} · ${item.model} · ${formatTime(item.start)}–${formatTime(item.end)} · ${item.duration.toFixed(2)} s`;
+      const label = item.id.match(/_(\d+)$/)?.[1] ?? item.id;
+      const title = `${item.id} · ${item.model} · ${formatTime(item.start)}–${formatTime(item.end)} · ${item.duration.toFixed(2)} s`;
       return `<div class="task-span" tabindex="0" role="img" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}" style="left:${left}%;width:${width}%"><span class="task-span-label" style="width:${labelWidth / Math.max(width, .001) * 100}%">${escapeHtml(label)}</span></div>`;
     }).join('');
     return `<div class="task-lane" data-lane="${lane}" style="--lane-color:${['var(--lane-primary)','var(--lane-secondary)','var(--lane-third)','var(--lane-fourth)'][lane % 4]}">${bars}</div>`;
   }).join('');
-  const plotWidth = Math.max(1, chart.clientWidth - 72) * state.zoom;
+  const labelWidth = timelineLabelWidth(chart);
+  const plotWidth = Math.max(1, chart.clientWidth - labelWidth - 72) * state.zoom;
   const targetStep = range / Math.max(1, Math.floor(plotWidth / 100));
   const power = 10 ** Math.floor(Math.log10(targetStep));
   const step = [1, 2, 5, 10].find(value => value * power >= targetStep) * power;
@@ -44,18 +49,28 @@ function renderChart() {
     ticks.push(`<span class="timeline-tick" style="left:${time / range * 100}%">${label}</span>`);
     gridLines.push(`<span class="timeline-grid-line" style="left:${time / range * 100}%"></span>`);
   }
-  chart.innerHTML = `<div class="overlap-timeline" style="width:${plotWidth + 72}px"><div class="timeline-grid" aria-hidden="true">${gridLines.join('')}</div>${lanes}<div class="timeline-axis" aria-label="Elapsed scenario time">${ticks.join('')}</div></div>`;
+  chart.innerHTML = `<div class="timeline-layout" style="width:${labelWidth + plotWidth + 72}px"><div class="timeline-models" style="width:${labelWidth}px">${modelLabels.join('')}</div><div class="overlap-timeline" style="width:${plotWidth + 72}px"><div class="timeline-grid" aria-hidden="true">${gridLines.join('')}</div>${lanes}<div class="timeline-axis" aria-label="Elapsed scenario time">${ticks.join('')}</div></div></div>`;
 }
 function zoomTimeline(zoom) {
   const chart = $('#chart');
-  const center = (chart.scrollLeft + chart.clientWidth / 2 - 36) / Math.max(1, chart.scrollWidth - 72);
+  const labelWidth = timelineLabelWidth(chart);
+  const visiblePlotWidth = Math.max(1, chart.clientWidth - labelWidth - 72);
+  const center = (chart.scrollLeft + visiblePlotWidth / 2) / (visiblePlotWidth * state.zoom);
   state.zoom = Math.max(1, Math.min(32, zoom));
   renderChart();
-  chart.scrollLeft = state.zoom === 1 ? 0 : center * (chart.scrollWidth - 72) + 36 - chart.clientWidth / 2;
+  chart.scrollLeft = state.zoom === 1 ? 0 : center * visiblePlotWidth * state.zoom - visiblePlotWidth / 2;
 }
 function renderStats() {
-  if (!state.profile?.taskInstances.length) { $('#stat-time').textContent = '—'; $('#stat-memory').textContent = '—'; $('#stat-workload').textContent = '—'; return; }
+  const summary = buildSummary(state.tasks, state.profile);
+  if (!summary) {
+    for (const id of ['stat-time', 'stat-total-utilization', 'stat-active-utilization', 'stat-memory', 'stat-workload']) $(`#${id}`).textContent = '—';
+    return;
+  }
   $('#stat-time').textContent = formatTime(state.profile.totalTaskTime / 1000);
+  const scenarioSpan = summary.metrics.find(metric => metric.key === 'scenario_span').value;
+  const utilization = key => `${Math.round(scenarioSpan > 0 ? summary.metrics.find(metric => metric.key === key).value / scenarioSpan * 100 : 0)}%`;
+  $('#stat-total-utilization').textContent = utilization('total_task_time');
+  $('#stat-active-utilization').textContent = utilization('active_task_time');
   $('#stat-memory').innerHTML = `${state.profile.memory.averageLoad.toFixed(1)} <i>chunks</i>`;
   $('#stat-workload').textContent = state.profile.workload.max <= 4 ? 'Low' : state.profile.workload.max <= 6 ? 'Moderate' : 'High';
 }
@@ -63,10 +78,10 @@ function renderStatsView() {
   const summary = buildSummary(state.tasks, state.profile);
   $('#download-summary').disabled = !summary;
   if (!summary) { $('#stats-content').innerHTML = '<p class="empty-chart">No summary results available.</p>'; return; }
-  const maxima = Object.fromEntries(['instances','averageTaskTime','averageOperatorTime','averageWaitingTime','averageStartDelay','taskTimeStandardDeviation','averageMemoryLoad','memoryLoadStandardDeviation','multitaskingTime'].map(key => [key, Math.max(...summary.models.map(model => model[key]))]));
+  const maxima = Object.fromEntries(['instances','averageTaskTime','taskTimeStandardDeviation','averageMemoryLoad','memoryLoadStandardDeviation','multitaskingTime'].map(key => [key, Math.max(...summary.models.map(model => model[key]))]));
   const dataBar = (value, maximum, label) => `<td class="data-bar" style="--bar:${maximum ? value / maximum * 100 : 0}%"><span>${label}</span></td>`;
-  const rows = summary.models.map(model => `<tr><td>${escapeHtml(model.model.replace(/\.goms$/i, ''))}</td>${dataBar(model.instances, maxima.instances, model.instances)}${dataBar(model.taskTimePercentage, 100, `${model.taskTimePercentage.toFixed(1)}%`)}${dataBar(model.averageTaskTime, maxima.averageTaskTime, `${model.averageTaskTime.toFixed(2)} s`)}${dataBar(model.averageOperatorTime, maxima.averageOperatorTime, `${model.averageOperatorTime.toFixed(2)} s`)}${dataBar(model.averageWaitingTime, maxima.averageWaitingTime, `${model.averageWaitingTime.toFixed(2)} s`)}${dataBar(model.averageStartDelay, maxima.averageStartDelay, `${model.averageStartDelay.toFixed(2)} s`)}${dataBar(model.taskTimeStandardDeviation, maxima.taskTimeStandardDeviation, `${model.taskTimeStandardDeviation.toFixed(2)} s`)}${dataBar(model.averageMemoryLoad, maxima.averageMemoryLoad, model.averageMemoryLoad.toFixed(2))}${dataBar(model.memoryLoadStandardDeviation, maxima.memoryLoadStandardDeviation, model.memoryLoadStandardDeviation.toFixed(2))}${dataBar(model.multitaskingTime, maxima.multitaskingTime, `${model.multitaskingTime.toFixed(2)} s`)}</tr>`).join('');
-  $('#stats-content').innerHTML = `<div class="summary-table-scroll"><table class="summary-table"><caption>Model summary across all task instances</caption><thead><tr><th scope="col">Model</th><th scope="col">Instances</th><th scope="col">% of total task time</th><th scope="col">Average elapsed task time</th><th scope="col">Average operator time</th><th scope="col">Average waiting time</th><th scope="col">Average start delay</th><th scope="col">Elapsed time SD</th><th scope="col">Average WM load</th><th scope="col">WM load SD</th><th scope="col">Total time multitasked</th></tr></thead><tbody>${rows}</tbody></table></div><p class="summary-note">Elapsed task time runs from the first operator’s start to the last operator’s finish. Operator time counts periods with at least one operator running, including explicit Wait operators; concurrent branches count once. Waiting time is the remaining time within that span. Start delay runs from the scheduled start to the first operator and is excluded from elapsed task time. SD is the population standard deviation across all instances of a model. WM load is the average number of chunks present while an instance is active. % of total task time is the sum of a model’s elapsed task durations divided by the sum across all task instances, including waiting time and excluding start delay. Overlapping instances each contribute their full duration. Percentage bars use a 0–100% scale; other data bars are scaled to the largest value in their column.</p>`;
+  const rows = summary.models.map(model => `<tr><td>${escapeHtml(model.model.replace(/\.goms$/i, ''))}</td>${dataBar(model.instances, maxima.instances, model.instances)}${dataBar(model.taskTimePercentage, 100, `${model.taskTimePercentage.toFixed(1)}%`)}${dataBar(model.averageTaskTime, maxima.averageTaskTime, `${model.averageTaskTime.toFixed(2)} s`)}${dataBar(model.taskTimeStandardDeviation, maxima.taskTimeStandardDeviation, `${model.taskTimeStandardDeviation.toFixed(2)} s`)}${dataBar(model.averageMemoryLoad, maxima.averageMemoryLoad, model.averageMemoryLoad.toFixed(2))}${dataBar(model.memoryLoadStandardDeviation, maxima.memoryLoadStandardDeviation, model.memoryLoadStandardDeviation.toFixed(2))}${dataBar(model.multitaskingTime, maxima.multitaskingTime, `${model.multitaskingTime.toFixed(2)} s`)}</tr>`).join('');
+  $('#stats-content').innerHTML = `<div class="summary-table-scroll"><table class="summary-table"><caption>Model summary across all task instances</caption><thead><tr><th scope="col">Model</th><th scope="col">Instances</th><th scope="col">% of total task time</th><th scope="col">Average elapsed task time</th><th scope="col">Elapsed time SD</th><th scope="col">Average WM load</th><th scope="col">WM load SD</th><th scope="col">Total time multitasked</th></tr></thead><tbody>${rows}</tbody></table></div><p class="summary-note">Elapsed task time runs from the first operator’s start to the last operator’s finish. SD is the population standard deviation across all instances of a model. WM load is the average number of chunks present while an instance is active. % of total task time is the sum of a model’s elapsed task durations divided by the sum across all task instances, including waiting time and excluding start delay. Overlapping instances each contribute their full duration. Percentage bars use a 0–100% scale; other data bars are scaled to the largest value in their column.</p>`;
 }
 function renderSetup() {
   const needsSetup = !state.tasks.length || !state.models.length;

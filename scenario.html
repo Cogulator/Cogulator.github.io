@@ -7,14 +7,16 @@
     <meta name="theme-color" content="#f8f8f8">
     <title>Cogulator · Scenario Profiler</title>
     <link rel="icon" type="image/png" href="./scenario-assets/favicon-DyqKrg7h.png">
-    <script type="module" crossorigin src="./scenario-assets/index-BY9Szvxi.js"></script>
-    <link rel="stylesheet" crossorigin href="./scenario-assets/index-DR_QX8mX.css">
+    <script type="module" crossorigin src="./scenario-assets/index-Dm-4wGOV.js"></script>
+    <link rel="stylesheet" crossorigin href="./scenario-assets/index-F06iqOCJ.css">
   </head>
   <body>
     <div id="app">
       <main class="setup-mode">
         <section class="stats-nav hidden" aria-label="Scenario metrics"><div class="stats-group">
           <div class="stat"><strong id="stat-time">—</strong><span>scenario span</span></div>
+          <div class="stat" title="Sum of all task instance durations divided by scenario span. Overlapping tasks each contribute in full, so total utilization can exceed 100%."><strong id="stat-total-utilization">—</strong><span>total utilization</span></div>
+          <div class="stat" title="Elapsed time with at least one task running divided by scenario span. Excludes idle gaps and counts overlapping tasks once."><strong id="stat-active-utilization">—</strong><span>active utilization</span></div>
           <div class="stat"><strong id="stat-memory">— <i>chunks</i></strong><span>average memory load</span></div>
           <div class="stat"><strong id="stat-workload">—</strong><span>peak workload</span></div></div>
           <button id="download-source" class="quiet-button" disabled>Export Scenario GOMS</button>
@@ -44,7 +46,7 @@
           </div>
           <div id="results-view" class="hidden">
             <section id="timeline-view" aria-labelledby="timeline-heading">
-              <div class="section-heading timeline-heading"><h2 id="timeline-heading">TIMELINE</h2><div class="timeline-controls" role="group" aria-label="Timeline zoom"><button id="zoom-in" aria-controls="chart" title="Zoom in" aria-label="Zoom in">+</button><button id="zoom-fit" aria-controls="chart" title="Fit the entire scenario">Fit</button><button id="zoom-out" aria-controls="chart" title="Zoom out" aria-label="Zoom out">−</button></div></div>
+              <div class="section-heading timeline-heading"><h2 id="timeline-heading">TIMELINE</h2><div class="timeline-controls" role="group" aria-label="Timeline zoom"><button id="zoom-out" aria-controls="chart" title="Zoom out" aria-label="Zoom out">−</button><button id="zoom-fit" aria-controls="chart" title="Fit the entire scenario">Fit</button><button id="zoom-in" aria-controls="chart" title="Zoom in" aria-label="Zoom in">+</button></div></div>
               <div id="chart" class="gantt-chart" aria-label="Task overlap timeline" tabindex="0"></div>
               <div class="timeline-caption"><span id="scenario-filename"></span></div>
             </section>

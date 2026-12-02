@@ -1,16 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { packTaskLanes, buildSummary, summaryCsv } from '../src/summary-data.js';
+import { assignModelLanes, buildSummary, summaryCsv } from '../src/summary-data.js';
 import { profileScenarioInBrowser } from '../src/browser-profiler.js';
 import { parseScenarioCsv, SCENARIO_COLUMNS } from '../src/scenario-csv.js';
 
-test('sequential and touching tasks share one lane regardless of source order',()=>{
-  const items=packTaskLanes([{id:'c',start:2,end:3},{id:'a',start:0,end:1},{id:'b',start:1,end:2}]);
-  assert.deepEqual(items.map(item=>[item.id,item.lane]),[['a',0],['b',0],['c',0]]);
+test('each model gets a row ranked by summed task time, including overlapping instances',()=>{
+  const items=assignModelLanes([
+    {id:'a1',model:'A.goms',start:0,end:3},
+    {id:'b',model:'B.goms',start:0,end:5},
+    {id:'a2',model:'A.goms',start:1,end:4},
+    {id:'c',model:'C.goms',start:6,end:7},
+  ]);
+  assert.deepEqual(items.map(item=>[item.id,item.lane]),[['a1',0],['b',1],['a2',0],['c',2]]);
 });
-test('overlaps use only as many lanes as peak concurrency and reuse released lanes',()=>{
-  const items=packTaskLanes([{id:'a',start:0,end:8},{id:'b',start:1,end:3},{id:'c',start:2,end:5},{id:'d',start:3,end:4},{id:'e',start:8,end:9}]);
-  assert.deepEqual(items.map(item=>item.lane),[0,1,2,1,0]);
+test('ties follow first-start order and zero-duration models retain their own rows',()=>{
+  const items=assignModelLanes([
+    {id:'c',model:'C.goms',start:4,end:4},
+    {id:'b',model:'B.goms',start:2,end:3},
+    {id:'a',model:'A.goms',start:0,end:1},
+    {id:'d',model:'D.goms',start:5,end:5},
+  ]);
+  assert.deepEqual(items.map(item=>[item.id,item.lane]),[['a',0],['b',1],['c',2],['d',3]]);
 });
 test('summary and export agree on overlap duration, timings and row assignments',()=>{
   const tasks=[{id:'a',model:'A.goms'},{id:'b',model:'B.goms'}];
@@ -33,6 +43,24 @@ test('zero-duration tasks do not inflate concurrency',()=>{
  assert.equal(summary.instances[0].operatorTime,0);
  assert.equal(summary.instances[0].waitingTime,0);
  assert.equal(summary.models[0].taskTimePercentage,0);
+ assert.equal(summary.metrics.find(m=>m.key==='active_task_time').value,0);
+});
+
+test('active task time counts overlapping spans once and excludes initial, internal and trailing idle time',()=>{
+ const profile={totalTaskTime:20000,memory:{averageLoad:0},workload:{max:0},taskInstances:[
+  {id:'a',scheduledStartTime:2000,startTime:2000,endTime:10000},
+  {id:'b',scheduledStartTime:4000,startTime:4000,endTime:8000},
+  {id:'c',scheduledStartTime:6000,startTime:6000,endTime:12000},
+  {id:'d',scheduledStartTime:15000,startTime:15000,endTime:18000},
+  {id:'empty',scheduledStartTime:14000,startTime:14000,endTime:14000},
+ ]};
+ const summary=buildSummary([],profile);
+ const metrics=Object.fromEntries(summary.metrics.map(metric=>[metric.key,metric.value]));
+ assert.equal(metrics.scenario_span,20);
+ assert.equal(metrics.total_task_time,21);
+ assert.equal(metrics.active_task_time,13);
+ assert.equal(metrics.peak_concurrent_tasks,3);
+ assert.match(summaryCsv(summary), /"metric","active_task_time","13","seconds"/);
 });
 
 test('model statistics average repeated instances and attribute overlapping time to each model',()=>{
@@ -47,6 +75,8 @@ test('model statistics average repeated instances and attribute overlapping time
    {taskId:'b',startTime:500,endTime:2500},
  ]};
  const summary=buildSummary(tasks,profile);
+ assert.deepEqual(summary.instances.map(item=>[item.id,item.lane]),[['a1',0],['b',1],['a2',0]]);
+ assert.match(summaryCsv(summary), /"task","","","","b","B.goms","0.5","0.5","2.5","2","0","2"/);
  const modelA=summary.models.find(model=>model.model==='A.goms');
  assert.deepEqual({
    instances:modelA.instances, averageTaskTime:modelA.averageTaskTime, taskTimeStandardDeviation:modelA.taskTimeStandardDeviation,

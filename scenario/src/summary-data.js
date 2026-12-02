@@ -1,14 +1,15 @@
-// Rows represent overlapping task spans, not model identity or resource type.
-export function packTaskLanes(instances) {
-  const laneEnds = [];
+// Each model gets one row, ranked by total elapsed task time across its instances.
+export function assignModelLanes(instances) {
   const sorted = instances.map((instance, index) => ({ ...instance, index }))
     .sort((a, b) => a.start - b.start || a.index - b.index);
-  return sorted.map(instance => {
-    let lane = instance.end === instance.start ? 0 : laneEnds.findIndex(end => end <= instance.start);
-    if (lane < 0) lane = laneEnds.length;
-    if (instance.end > instance.start) laneEnds[lane] = instance.end;
-    return { ...instance, lane };
-  });
+  const totals = new Map();
+  for (const instance of sorted) {
+    totals.set(instance.model, (totals.get(instance.model) || 0) + (instance.end - instance.start));
+  }
+  // Stable sorting keeps models with equal totals in first-start order.
+  const lanes = new Map([...totals].sort((a, b) => b[1] - a[1])
+    .map(([model], lane) => [model, lane]));
+  return sorted.map(instance => ({ ...instance, lane: lanes.get(instance.model) }));
 }
 
 function memoryLoadDuring(instance, loads) {
@@ -50,7 +51,7 @@ export function buildSummary(tasks, profile) {
     if (!stepsByTask.has(step.taskId)) stepsByTask.set(step.taskId, []);
     stepsByTask.get(step.taskId).push(step);
   }
-  const instances = packTaskLanes(profile.taskInstances.map(instance => {
+  const instances = assignModelLanes(profile.taskInstances.map(instance => {
     const duration = (instance.endTime - instance.startTime) / 1000;
     const operatorTime = operatorTimeDuring(instance, stepsByTask.get(instance.id) || []);
     return {
@@ -65,11 +66,12 @@ export function buildSummary(tasks, profile) {
   const events = instances.filter(item => item.duration > 0)
     .flatMap(item => [{ time: item.start, change: 1, model: item.model }, { time: item.end, change: -1, model: item.model }])
     .sort((a, b) => a.time - b.time || a.change - b.change);
-  let active = 0, peak = 0, multitasking = 0, previous = 0;
+  let active = 0, peak = 0, multitasking = 0, activeTaskTime = 0, previous = 0;
   const activeByModel = new Map();
   const multitaskingByModel = new Map();
   for (const event of events) {
     const elapsed = event.time - previous;
+    if (active > 0) activeTaskTime += elapsed;
     if (active > 1) {
       multitasking += elapsed;
       for (const [model, count] of activeByModel) {
@@ -102,6 +104,7 @@ export function buildSummary(tasks, profile) {
     { key: 'scenario_span', label: 'Scenario span', value: profile.totalTaskTime / 1000, unit: 'seconds' },
     { key: 'scheduled_tasks', label: 'Scheduled tasks', value: instances.length, unit: 'tasks' },
     { key: 'total_task_time', label: 'Total task time', value: totalTaskTime, unit: 'seconds' },
+    { key: 'active_task_time', label: 'Active task time', value: activeTaskTime, unit: 'seconds' },
     { key: 'peak_concurrent_tasks', label: 'Peak concurrent tasks', value: peak, unit: 'tasks' },
     { key: 'multitasking_time', label: 'Multitasking time', value: multitasking, unit: 'seconds' },
     { key: 'average_memory_load', label: 'Average memory load', value: profile.memory.averageLoad, unit: 'chunks' },

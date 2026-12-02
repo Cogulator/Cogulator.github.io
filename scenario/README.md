@@ -63,7 +63,11 @@ Load individual Goal/Also models, rather than files already containing Task wrap
 
 ## Results layout and customization
 
-The loaded scenario uses a single page with the timeline, summary metrics, and task timing table. Timeline rows are packed by actual task start/end times: sequential tasks reuse one row, and only overlapping spans need additional rows. Adjacent tasks with matching finish/start times share a row. The chart represents task spans, including waits and resource delays within those spans, rather than individual resource occupancy.
+The top line shows **scenario span**, **total utilization**, **active utilization**, average memory load, and peak workload. Total utilization divides the sum of all task instance durations by scenario span; overlapping instances each count in full, so it can exceed 100%. Active utilization divides elapsed time with at least one task running by scenario span, counting overlapping instances once and excluding idle gaps. Both display percentages rounded to the nearest integer and show 0% for a zero-length scenario. Task durations include waiting within a task’s span and exclude delay before its first operator. The underlying times remain in the summary CSV as `total_task_time` and `active_task_time`, in seconds.
+
+The loaded scenario uses a single page with the timeline, summary metrics, and task timing table. Each model used in the scenario gets one timeline row containing all its task instances, including overlapping instances. Rows are ordered by the sum of each model’s elapsed task durations, largest first, using the same measure as the summary’s **% of total task time**. Models with equal totals retain their first-start order. The chart represents task spans, including waits and resource delays within those spans, rather than individual resource occupancy.
+
+Each timeline row is labeled with its model filename without `.goms`. Task labels show only the final task number (for example, `Reject_Proposal_57` shows `57`); full task names and timings remain available on hover or keyboard focus. Model labels remain visible while scrolling a zoomed timeline.
 
 **Export Summary Data** downloads a CSV containing scenario metrics and one timing record per task. It includes scheduled and actual starts, finish times, durations, operator time, waiting time, initial delays, and the displayed timeline row (one-based). Model rows include average operator time, average waiting time, average start delay, and `task_time_percentage`. The **% of total task time** column divides the sum of a model’s elapsed instance durations by the sum across all instances. It includes waiting time, excludes start delay, and counts each overlapping instance’s full duration. Shares sum to 100% before display rounding; an all-zero-duration scenario shows 0%.
 
@@ -71,6 +75,6 @@ The summary separates elapsed task time into operator time and waiting time. Ope
 
 Edit [`src/style.css`](src/style.css) to change the interface. The `:root` section holds page/panel colors, lane colors, content width, page gutters, lane height, and minimum timeline height. The remaining rules are grouped by screen section. This replaces the previous `src/style/main.css` stylesheet.
 
-Run `npm test` for scenario CSV validation, shared-processor timing, timeline packing, and summary-export checks.
+Run `npm test` for scenario CSV validation, shared-processor timing, model timeline rows, and summary-export checks.
 
 The timeline includes an elapsed-time ruler and **Zoom in / Fit / Zoom out** controls. Zoom keeps the current view centered; scroll horizontally to explore the expanded timeline. **Fit** shows the entire scenario at any window width. A newly profiled scenario starts fitted.
